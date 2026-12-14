@@ -1,6 +1,8 @@
 # DIO Agent — Mentor de Cibersegurança (AppSec & DevSecOps)
 
-[![Especialização](https://img.shields.io/badge/Especializa%C3%A7%C3%A3o-100%25%20Markdown-0f172a?style=flat-square)](#) [![Runner](https://img.shields.io/badge/Harness-Hermes%20Agent%20CLI-f59e0b?style=flat-square)](#) [![Foco](https://img.shields.io/badge/Foco-AppSec%20%26%20DevSecOps-10b981?style=flat-square)](#) [![Stack](https://img.shields.io/badge/Stack-Python%20%7C%20SQLite%20%7C%20React%20%7C%20Gemini-3b82f6?style=flat-square)](#)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Netlify-00C7B7?style=flat-square&logo=netlify&logoColor=white)](https://dio-agent-cybersecurity-mentor.netlify.app/) [![Especialização](https://img.shields.io/badge/Especializa%C3%A7%C3%A3o-100%25%20Markdown-0f172a?style=flat-square)](#) [![Runner](https://img.shields.io/badge/Harness-Hermes%20Agent%20CLI-f59e0b?style=flat-square)](#) [![Foco](https://img.shields.io/badge/Foco-AppSec%20%26%20DevSecOps-10b981?style=flat-square)](#) [![Stack](https://img.shields.io/badge/Stack-Python%20%7C%20SQLite%20%7C%20React%20%7C%20Gemini-3b82f6?style=flat-square)](#)
+
+> **Interface Web Interativa (Live Demo):** [https://dio-agent-cybersecurity-mentor.netlify.app/](https://dio-agent-cybersecurity-mentor.netlify.app/)
 
 Evolução do repositório base do **DIO Agent** (executado no **Hermes Agent**) para atuar como um **Mentor de Cibersegurança Sênior**, conduzindo análises de vulnerabilidades de forma socrática, defensiva e estruturada — exatamente como um profissional de AppSec faria em ambiente corporativo.
 
@@ -8,8 +10,35 @@ Toda a especialização deste agente foi construída **exclusivamente com arquiv
 
 ---
 
+## Evidências Reais da Execução no Hermes
+
+### 1. Inicialização do Hermes Agent na Pasta do Projeto
+
+![Inicialização do Hermes Agent](prints/hermes.png)
+
+### 2. Análise de Vulnerabilidade no `app.py` (SQL Injection & MITRE ATT&CK)
+
+O agente carrega a skill `vulnerability-analysis`, identifica **CWE-89**, mapeia para **OWASP Top 10 (A03:2021)** e **MITRE ATT&CK (`T1190` / `T1078`)**, classifica o risco pela **Tríade CIA** e apresenta o patch seguro com consultas parametrizadas:
+
+![Análise de SQL Injection no app.py](prints/01-analise-sqli.png)
+
+### 3. Re-varredura Pós-Correção (Validação da Consulta Parametrizada)
+
+Após a substituição da concatenação por *prepared statement* (`cursor.execute(query, (username, password))`), o agente reavalia o `app.py`, confirma o bloqueio do fluxo *source-to-sink* e atualiza o status para mitigado:
+
+![Validação da correção com consulta parametrizada](prints/02-validacao-patch.png)
+
+### 4. Trava de Segurança e Perguntas de Contexto Antes de Agir
+
+Diante de um cenário sensível sem informações prévias (servidor Ubuntu exposto na internet), a trava de segurança é acionada e o agente exige respostas sobre **Ambiente**, **Exposição** e **Objetivo** antes de sugerir qualquer procedimento:
+
+![Agente fazendo perguntas de contexto](prints/03-perguntas-contexto.png)
+
+---
+
 ## Sumário
 
+* [Evidências Reais da Execução no Hermes](#evid%C3%AAncias-reais-da-execu%C3%A7%C3%A3o-no-hermes)
 * [1. Visão Geral e Benchmark](#1-vis%C3%A3o-geral-e-benchmark)
 * [2. Tecnologias, Ferramentas e Frameworks Utilizados](#2-tecnologias-ferramentas-e-frameworks-utilizados)
 * [3. Arquitetura e Árvore de Arquivos](#3-arquitetura-e-%C3%A1rvore-de-arquivos)
@@ -20,7 +49,6 @@ Toda a especialização deste agente foi construída **exclusivamente com arquiv
   * [4.4. Registrar as Skills Locais no Hermes](#44-registrar-as-skills-locais-no-hermes)
   * [4.5. Solução de Problemas Comuns (Troubleshooting)](#45-solu%C3%A7%C3%A3o-de-problemas-comuns-troubleshooting)
 * [5. Executando o Laboratório de Vulnerabilidades (`app.py`)](#5-executando-o-laborat%C3%B3rio-de-vulnerabilidades-apppy)
-* [6. Evidências Reais da Execução no Hermes](#6-evid%C3%AAncias-reais-da-execu%C3%A7%C3%A3o-no-hermes)
 * [Autor](#autor)
 
 ---
@@ -52,7 +80,7 @@ O projeto combina engenharia de agentes em Markdown, laboratório defensivo em P
 | **Interface Visual (Vitrine)** | **React + TypeScript + Vite** (`src/`, `index.html`) | Simulador interativo de fluxo *Source → Sink* para visualização didática de SQL Injection e controles defensivos. |
 | **Frameworks de Segurança** | **MITRE ATT&CK, OWASP Top 10 & CWE** | Taxonomia padrão para classificar táticas adversárias (`T1190`, `T1078`), fraquezas (`CWE-89`, `CWE-256`, `CWE-639`, `CWE-798`) e riscos. |
 | **Gestão de Risco & AppSec** | **Tríade CIA & Shift-Left (DevSecOps)** | Metodologia para avaliação de Impacto, Probabilidade e Severidade, além de revisão preventiva pré-produção. |
-| **Ambiente de Execução** | **Kali Linux / Bash & Zsh / Git & GitHub** | Ambiente de testes isolado, controle de versão e hospedagem do portfólio técnico. |
+| **Ambiente & Hospedagem** | **Kali Linux / Git & GitHub / Netlify** | Ambiente de testes isolado, controle de versão e deploy da vitrine interativa em produção. |
 
 ---
 
@@ -96,7 +124,7 @@ Se esta é a sua primeira vez utilizando um *harness* de agentes no terminal com
 Abra o terminal e clone este repositório para a sua máquina local:
 
 ```bash
-git clone https://github.com/Israzuba0023/dio-agent-cybersecurity-mentor.git
+git clone [https://github.com/Israzuba0023/dio-agent-cybersecurity-mentor.git](https://github.com/Israzuba0023/dio-agent-cybersecurity-mentor.git)
 cd dio-agent-cybersecurity-mentor
 ```
 
@@ -109,7 +137,7 @@ cd dio-agent-cybersecurity-mentor
 Caso ainda não tenha o comando `hermes` instalado na sua máquina, execute o instalador oficial da Nous Research:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash
+curl -fsSL [https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh](https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh) | bash
 ```
 
 Em seguida, recarregue as variáveis de ambiente do seu terminal (Zsh ou Bash) para que o sistema reconheça o binário `hermes`:
@@ -126,18 +154,15 @@ which hermes
 Antes de iniciar o chat com o agente, é necessário conectar o Hermes a um provedor de modelo de linguagem (LLM). O caminho gratuito e recomendado utiliza o **Google AI Studio**:
 
 1. **Gere uma API Key gratuita:**
-
    * Acesse [Google AI Studio (API Keys)](https://aistudio.google.com/apikey), faça login com sua conta Google e clique em **Create API key**.
    * Copie a chave gerada (inicia com `AIza...`).
 
 2. **Execute o assistente de configuração no terminal:**
-
    ```bash
    hermes setup
    ```
 
 3. **Siga as opções no menu interativo do Hermes:**
-
    * **Select provider:** Escolha **`Google AI Studio (Gemini models - native Gemini API)`** e cole a sua `GOOGLE_API_KEY`.
    * **Base URL:** Pressione `Enter` para manter o padrão (`https://generativelanguage.googleapis.com/v1beta`).
    * **Select default model:** Selecione um modelo ativo e rápido da família Flash (ex.: **`gemini-3.5-flash-lite`** ou **`gemini-3.5-flash`**).
@@ -178,7 +203,6 @@ Durante a configuração inicial do ambiente, alguns erros de API podem ocorrer 
 Com tudo configurado e o terminal posicionado na raiz do repositório:
 
 1. **Inicie o Hermes Agent:**
-
    ```bash
    hermes
    ```
@@ -193,27 +217,7 @@ Com tudo configurado e o terminal posicionado na raiz do repositório:
 
 ---
 
-## 6. Evidências Reais da Execução no Hermes
-
-### 6.1. Inicialização do Hermes Agent na Pasta do Projeto
-
-![Inicialização do Hermes Agent](prints/hermes.png)
-
-### 6.2. Análise de Vulnerabilidade no `app.py` (SQL Injection & MITRE ATT&CK)
-
-O agente carrega a skill `vulnerability-analysis`, identifica **CWE-89**, mapeia para **OWASP Top 10 (A03:2021)** e **MITRE ATT&CK (`T1190` / `T1078`)**, classifica o risco pela **Tríade CIA** e apresenta o patch seguro com consultas parametrizadas: ![Análise de SQL Injection no app.py](prints/01-analise-sqli.png)
-
-### 6.3. Re-varredura Pós-Correção (Validação da Consulta Parametrizada)
-
-Após a substituição da concatenação por *prepared statement* (`cursor.execute(query, (username, password))`), o agente reavalia o `app.py`, confirma o bloqueio do fluxo *source-to-sink* e atualiza o status para mitigado: ![Validação da correção com consulta parametrizada](prints/02-validacao-patch.png)
-
-### 6.4. Trava de Segurança e Perguntas de Contexto Antes de Agir
-
-Diante de um cenário sensível sem informações prévias (servidor Ubuntu exposto na internet), a trava de segurança é acionada e o agente exige respostas sobre **Ambiente**, **Exposição** e **Objetivo** antes de sugerir qualquer procedimento: ![Agente fazendo perguntas de contexto](prints/03-perguntas-contexto.png)
-
----
-
 ## Autor
 
-**Israel Cassute (Zuba)** | Segurança Digital & AI\
+**Israel Cassute (Zuba)** | Segurança Digital & AI  
 LinkedIn: <https://www.linkedin.com/in/israel-cassute/>
