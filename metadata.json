@@ -1,0 +1,6 @@
+{
+  "name": "DIO Agent — AppSec Mentor",
+  "description": "Workbench educacional do DIO Agent especializado em mentoria de cibersegurança e análise de vulnerabilidades via Markdown.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
