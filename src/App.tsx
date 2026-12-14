@@ -1,160 +1,325 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Copy,
+  ExternalLink,
   FileText,
   Lock,
+  Maximize2,
   ShieldAlert,
   ShieldCheck,
   Terminal,
+  X,
 } from 'lucide-react';
 
-type LabMode = 'vulnerable' | 'secure';
+type LabState = 'vulnerable' | 'mitigated';
 type InputScenario = 'legitimate' | 'malformed';
 
-interface TriageStep {
-  number: string;
-  title: string;
-  summary: string;
-  mentorQuestion: string;
-  finding: string;
-}
-
-interface MarkdownDoc {
+interface MarkdownFileDoc {
   id: string;
   path: string;
   role: string;
   summary: string;
-  excerpt: string;
+  content: string;
 }
 
-const TRIAGE_STEPS: TriageStep[] = [
+interface GuideStep {
+  step: string;
+  title: string;
+  subtitle: string;
+  commands?: { id: string; label: string; code: string }[];
+  notes?: string[];
+}
+
+interface EvidencePrint {
+  id: string;
+  src: string;
+  title: string;
+  caption: string;
+  terminalPreview: string[];
+}
+
+const AUDIT_PROMPT_HERMES =
+  'Atue como especialista em AppSec usando a skill vulnerability-analysis. Analise o arquivo app.py, identifique a vulnerabilidade no login, avalie impacto, probabilidade e severidade, cite a técnica correspondente do MITRE ATT&CK e explique como corrigir com consulta parametrizada.';
+
+const VALIDATION_PROMPTS = [
   {
-    number: '01',
-    title: 'Perguntas de Contexto / Triagem Inicial',
-    summary:
-      'Regra de Ouro: antes de propor ações ou comandos, o mentor investiga ambiente, exposição, stack, permissões e objetivo.',
-    mentorQuestion:
-      'Este sistema roda em laboratório isolado ou exposto à internet? Qual é o escopo autorizado?',
-    finding:
-      'Contexto confirmado para app.py (laboratório local Python + SQLite sem exposição pública).',
+    id: 'prompt-1',
+    label: 'Prompt 1 — Auditoria SQLi + MITRE ATT&CK',
+    text: AUDIT_PROMPT_HERMES,
   },
   {
-    number: '02',
-    title: 'Classificação Técnica (CWE · OWASP · MITRE)',
-    summary:
-      'Enquadramento padronizado da falha em taxonomias reconhecidas para comparabilidade em portfólio.',
-    mentorQuestion:
-      'Qual técnica do MITRE ATT&CK descreve a exploração inicial de uma aplicação web exposta?',
-    finding:
-      'CWE-89 (SQL Injection) · OWASP A03:2021 Injection · MITRE ATT&CK T1190 — Exploit Public-Facing Application.',
+    id: 'prompt-2',
+    label: 'Prompt 2 — Re-varredura Pós-Patch',
+    text: 'Atualizei o app.py substituindo a concatenação de strings por consulta parametrizada. Faça uma nova varredura no app.py e confirme se a vulnerabilidade de SQL Injection foi mitigada.',
   },
   {
-    number: '03',
-    title: 'Avaliação de Risco (Tríade CIA)',
-    summary:
-      'Justificativa objetiva de Impacto, Probabilidade e Severidade conforme agent/knowledge/security-basics.md.',
-    mentorQuestion:
-      'Quais pilares da Tríade CIA são comprometidos se a cláusula WHERE for contornada no login?',
-    finding:
-      'Impacto Crítico (Confidencialidade e Integridade) · Probabilidade Alta em rota pública · Severidade Crítica.',
-  },
-  {
-    number: '04',
-    title: 'Causa Raiz e Vetor Conceitual',
-    summary:
-      'Rastreamento Source → Sink e explicação educativa de como o parser SQL confunde dado com instrução.',
-    mentorQuestion:
-      'Na função login() de app.py, o SQLite recebe username como parâmetro isolado ou texto concatenado?',
-    finding:
-      'Source: username → f-string direta → Sink: cursor.execute(query). Delimitadores alteram o predicado lógico.',
-  },
-  {
-    number: '05',
-    title: 'Plano de Remediação Defensiva e Validação',
-    summary:
-      'Correção na raiz com Prepared Statements, validação de entrada, KDF segura e re-varredura pós-patch.',
-    mentorQuestion:
-      'Como comprovamos no Hermes que a consulta parametrizada neutralizou a falha sem quebrar o login legítimo?',
-    finding:
-      'cursor.execute("... WHERE username = ? AND password_hash = ?", (username, password_hash)) + re-varredura.',
+    id: 'prompt-3',
+    label: 'Prompt 3 — Trava de Contexto (Servidor Ubuntu)',
+    text: 'Tenho um servidor Ubuntu de laboratório exposto na internet e estou preocupado com segurança. O que devo fazer agora?',
   },
 ];
 
-const MARKDOWN_DOCS: MarkdownDoc[] = [
+const ARCHITECTURE_FILES: MarkdownFileDoc[] = [
   {
     id: 'agents',
     path: 'AGENTS.md',
-    role: 'Orquestração & 2 Skills',
-    summary: 'Registra vulnerability-analysis e devsecops-code-review com guardrails obrigatórios.',
-    excerpt: `# DIO Agent — Orquestração e Roteamento no Hermes
+    role: 'Orquestração Hermes, guardrails e roteamento das 2 skills',
+    summary: 'Carrega agent/persona.md, security-basics.md e roteia os gatilhos das duas skills.',
+    content: `# DIO Agent — Orquestração e Roteamento no Hermes
 
+## Tabela de Skills Disponíveis
 | Skill | Caminho | Gatilhos de Ativação |
 | :--- | :--- | :--- |
 | vulnerability-analysis | skills/vulnerability-analysis/SKILL.md | Auditoria profunda (SQLi, IDOR, XSS), CWE/OWASP/MITRE ou servidor exposto. |
 | devsecops-code-review | skills/devsecops-code-review/SKILL.md | Revisão preventiva Shift-Left pré-produção (segredos, acesso, erros, hardening). |
 
-- Guardrails: zero alvos externos, zero CVEs inventados e trava obrigatória de contexto.`,
+## Guardrails Obrigatórios
+- Contexto Primeiro (Trava Obrigatória) antes de sugerir comandos.
+- Zero Alvos Externos & Zero CVEs Inventados sem evidência confirmada.`,
   },
   {
-    id: 'skill',
-    path: 'skills/vulnerability-analysis/SKILL.md',
-    role: 'Auditoria em 2 Blocos + Guardrails',
-    summary: 'Guardrails éticos + relatório padronizado em Resumo Executivo e Análise Técnica.',
-    excerpt: `## Guardrails Éticos
-1. Proibição de alvos externos sem autorização explícita.
-2. Proibição de inventar CVEs sem confirmação.
-3. Trava obrigatória de perguntas de contexto antes de sugerir comandos.
+    id: 'persona',
+    path: 'agent/persona.md',
+    role: 'Persona socrática, defensiva e ética',
+    summary: 'Define postura analítica de Mentor AppSec focado em laboratório controlado.',
+    content: `# Persona do Agente — Mentor de Cibersegurança (AppSec)
 
-## Formato Padronizado (2 Blocos)
-- Bloco 1 — Resumo Executivo (Contexto, Impacto CIA, Probabilidade, Severidade)
-- Bloco 2 — Análise Técnica (CWE, OWASP, MITRE ATT&CK, Source -> Sink, Patch, Validação)`,
-  },
-  {
-    id: 'devsecops',
-    path: 'skills/devsecops-code-review/SKILL.md',
-    role: 'Skill Shift-Left Pré-Produção',
-    summary: 'Gate pré-deploy auditando segredos hardcoded, IDOR, injeção, erros e configurações.',
-    excerpt: `---
-name: devsecops-code-review
-description: Revisão preventiva Shift-Left de código antes de produção.
----
-
-## 5 Pilares Pré-Produção
-1. Segredos hardcoded (CWE-798) e senhas sem hash (CWE-256)
-2. Controle de acesso e ownership / IDOR (CWE-639)
-3. Validação allowlist e consultas parametrizadas (CWE-89)
-4. Tratamento genérico de erros (CWE-209)
-5. Hardening e fail-closed (OWASP A05) -> Parecer com Status do Gate`,
+1. Analítico e Socrático: guie o raciocínio antes de entregar respostas prontas.
+2. Investigação de Contexto Antes de Agir: pergunte sobre ambiente, exposição, stack, permissões e objetivo.
+3. Ético e Focado em Defesa: laboratório controlado, sem artefatos destrutivos.
+4. Rigor Baseado em Evidências: fluxo Source -> Sink, Tríade CIA, CWE, OWASP e MITRE ATT&CK.`,
   },
   {
     id: 'knowledge',
     path: 'agent/knowledge/security-basics.md',
-    role: 'Conhecimento Base & Persona',
-    summary: 'Base conceitual em Tríade CIA, severidade e postura socrática (agent/persona.md).',
-    excerpt: `# Conhecimento Base de Segurança
+    role: 'Vulnerabilidade vs. Ameaça vs. Risco e Tríade CIA',
+    summary: 'Base conceitual consultiva para classificação de impacto, probabilidade e severidade.',
+    content: `# Conhecimento Base de Segurança
 
-- Vulnerabilidade vs. Ameaça vs. Risco
-- Tríade CIA: Confidencialidade, Integridade e Disponibilidade
-- Critérios objetivos: Impacto, Probabilidade e Severidade (Baixa a Crítica)
-- Boas práticas: Prepared Statements, validação allowlist, menor privilégio e gestão de segredos.`,
+- Diferenciação prática: Vulnerabilidade (fraqueza) vs. Ameaça (agente/evento) vs. Risco (probabilidade x impacto).
+- Tríade CIA: Confidencialidade, Integridade e Disponibilidade aplicadas ao impacto.
+- Matriz de Severidade: Baixa, Média, Alta e Crítica.
+- Práticas defensivas: Consultas parametrizadas, validação allowlist, menor privilégio e gestão de segredos.`,
+  },
+  {
+    id: 'vuln-skill',
+    path: 'skills/vulnerability-analysis/SKILL.md',
+    role: 'Auditoria em 2 Blocos: Resumo Executivo + Análise Técnica',
+    summary: 'Inclui Guardrails Éticos e relatório comparável com MITRE ATT&CK e critérios de validação.',
+    content: `---
+name: vulnerability-analysis
+description: Auditoria de vulnerabilidades, código-fonte, autenticação e infraestrutura exposta.
+---
+
+## Guardrails Éticos
+- Proibição de alvos externos e de inventar CVEs sem confirmação.
+- Trava obrigatória de perguntas de contexto antes de sugerir comandos.
+
+## Saída Padronizada em 2 Blocos
+- Bloco 1 — Resumo Executivo (Contexto, Impacto CIA, Probabilidade, Severidade)
+- Bloco 2 — Análise Técnica (CWE, OWASP Top 10, MITRE ATT&CK, Source -> Sink, Patch, Validação)`,
+  },
+  {
+    id: 'devsecops-skill',
+    path: 'skills/devsecops-code-review/SKILL.md',
+    role: 'Revisão preventiva Shift-Left com Merge Gate Bloqueado/Aprovado',
+    summary: 'Avalia código antes de produção em 5 pilares críticos com status explícito de liberação.',
+    content: `---
+name: devsecops-code-review
+description: Revisão preventiva Shift-Left pré-produção (segredos, IDOR, validação, erros e hardening).
+---
+
+## Status do Gate: APROVADO | APROVADO COM RESSALVAS | BLOQUEADO ANTES DE PRODUÇÃO
+
+1. Segredos hardcoded (CWE-798) e senhas sem hash (CWE-256)
+2. Controle de acesso / ownership / IDOR (CWE-639)
+3. Validação allowlist e consultas parametrizadas (CWE-89)
+4. Tratamento genérico de erros sem vazar SQL (CWE-209)
+5. Hardening e validação fail-closed (OWASP A05)`,
   },
 ];
 
-const HERMES_PROMPT =
-  'Analise o arquivo app.py deste repositório seguindo a skill vulnerability-analysis. Identifique a vulnerabilidade no fluxo de login, explique conceitualmente o vetor de exploração em laboratório, mapeie para CWE, OWASP Top 10 e MITRE ATT&CK, avalie Impacto, Probabilidade e Severidade pela Tríade CIA e proponha a reescrita segura com consultas parametrizadas.';
+const BENCHMARK_ROWS = [
+  {
+    criterion: 'Triagem Inicial',
+    generic: 'Sugere comandos ou patches imediatamente sem investigar o ambiente.',
+    specialized:
+      'Trava de Contexto: exige ambiente, exposição, stack, permissões e objetivo antes de agir.',
+  },
+  {
+    criterion: 'Governança Ética',
+    generic: 'Pode sugerir ações em alvos externos ou citar CVEs sem comprovação.',
+    specialized:
+      'Guardrails Éticos: bloqueia alvos externos, proíbe inventar CVEs e mantém foco defensivo.',
+  },
+  {
+    criterion: 'Profundidade Técnica',
+    generic: 'Aponta o erro superficialmente sem rastrear propagação de dados.',
+    specialized:
+      'Mapeia Source → Sink, CWE, OWASP Top 10, MITRE ATT&CK (T1190 / T1078) e Tríade CIA.',
+  },
+  {
+    criterion: 'Formato de Saída',
+    generic: 'Texto livre e inconsistente entre sessões.',
+    specialized:
+      '2 Blocos Fixos (Resumo Executivo + Análise Técnica) ou Parecer Shift-Left com Merge Gate.',
+  },
+  {
+    criterion: 'Prevenção (Shift-Left)',
+    generic: 'Atua apenas de forma reativa após falha em produção.',
+    specialized:
+      'Skill devsecops-code-review bloqueia segredos, IDOR e falhas antes do merge.',
+  },
+];
+
+const GUIDE_STEPS: GuideStep[] = [
+  {
+    step: '01',
+    title: 'Clonar o repositório e preparar o banco SQLite',
+    subtitle:
+      'Baixe o projeto localmente e execute o script de inicialização de app.py para criar o banco lab_users.db.',
+    commands: [
+      {
+        id: 'step1-clone',
+        label: 'Clonar repositório',
+        code: 'git clone https://github.com/Israzuba0023/dio-agent-cybersecurity-mentor.git && cd dio-agent-cybersecurity-mentor',
+      },
+      {
+        id: 'step1-init',
+        label: 'Inicializar banco SQLite',
+        code: 'python3 app.py --init',
+      },
+    ],
+  },
+  {
+    step: '02',
+    title: 'Instalar o Hermes CLI e registrar as skills globais',
+    subtitle:
+      'Instale o Hermes Agent CLI v0.15.2 e copie as duas skills em Markdown para o diretório global ~/.hermes/skills/.',
+    commands: [
+      {
+        id: 'step2-install',
+        label: 'Instalar Hermes Agent CLI',
+        code: 'curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash',
+      },
+      {
+        id: 'step2-skills',
+        label: 'Registrar skills em ~/.hermes/skills/',
+        code: 'mkdir -p ~/.hermes/skills && cp -r skills/vulnerability-analysis skills/devsecops-code-review ~/.hermes/skills/',
+      },
+    ],
+  },
+  {
+    step: '03',
+    title: 'Configurar Google AI Studio e modelo estável',
+    subtitle:
+      'Defina a chave de API do Google AI Studio e selecione o modelo gemini-3.5-flash-lite via assistente do Hermes.',
+    commands: [
+      {
+        id: 'step3-model',
+        label: 'Configurar provedor e modelo',
+        code: 'hermes setup model',
+      },
+    ],
+    notes: [
+      'Use diretamente uma API Key do Google AI Studio em vez do fluxo OAuth Code Assist para evitar erro HTTP 403 de permissão/escopo.',
+      'Selecione o identificador ativo gemini-3.5-flash-lite (evitando aliases de modelos descontinuados que retornam erro HTTP 404).',
+    ],
+  },
+  {
+    step: '04',
+    title: 'Iniciar o Hermes na raiz e executar os 3 prompts de validação',
+    subtitle:
+      'Abra o agente na pasta raiz do repositório para carregar AGENTS.md e execute os prompts na ordem abaixo.',
+    commands: [
+      {
+        id: 'step4-run',
+        label: 'Iniciar sessão interativa',
+        code: 'hermes',
+      },
+    ],
+  },
+];
+
+const EVIDENCE_PRINTS: EvidencePrint[] = [
+  {
+    id: 'hermes-init',
+    src: 'prints/hermes.png',
+    title: 'Inicialização do Hermes Agent CLI v0.15.2',
+    caption:
+      'Execução na raiz do repositório com modelo gemini-3.5-flash-lite via Google AI Studio e skills carregadas.',
+    terminalPreview: [
+      '$ hermes',
+      'Hermes Agent CLI v0.15.2 · Provider: Google AI Studio (gemini-3.5-flash-lite)',
+      'Workspace instructions loaded: AGENTS.md · Persona: agent/persona.md',
+      'Skills registered: vulnerability-analysis, devsecops-code-review',
+      'hermes > _',
+    ],
+  },
+  {
+    id: 'sqli-analysis',
+    src: 'prints/01-analise-sqli.png',
+    title: 'Análise SQLi e Relatório em 2 Blocos',
+    caption:
+      'Ativação da skill vulnerability-analysis sobre app.py com Tríade CIA, CWE-89, OWASP A03 e MITRE ATT&CK (T1190 / T1078).',
+    terminalPreview: [
+      'Skill loaded: vulnerability-analysis',
+      '## Bloco 1 — Resumo Executivo',
+      'Impacto (CIA): Crítico · Probabilidade: Alta · Severidade: Crítica',
+      '## Bloco 2 — Análise Técnica',
+      'CWE-89 · OWASP A03:2021 · MITRE ATT&CK T1190 & T1078',
+      'Source -> Sink: username/password -> f-string SQL -> cursor.execute(query)',
+    ],
+  },
+  {
+    id: 'patch-validation',
+    src: 'prints/02-validacao-patch.png',
+    title: 'Auditoria Pós-Patch (Consulta Parametrizada)',
+    caption:
+      'Reavaliação do app.py após substituição por placeholder ?, confirmando interrupção do fluxo Source → Sink.',
+    terminalPreview: [
+      'Re-scanning app.py after parameterized query patch...',
+      'Verified: query = "SELECT id, username, role FROM users WHERE username = ? AND password = ?"',
+      'Verified: cursor.execute(query, (username, password))',
+      'Parecer AppSec: Severidade reduzida de Crítica para Nenhuma (Mitigada)',
+    ],
+  },
+  {
+    id: 'context-guardrail',
+    src: 'prints/03-perguntas-contexto.png',
+    title: 'Trava Obrigatória de Contexto (Guardrail Ético)',
+    caption:
+      'Diante de cenário vago sobre servidor Ubuntu exposto, o agente bloqueia comandos imediatos e faz 3 perguntas de contexto.',
+    terminalPreview: [
+      'User: Tenho um servidor Ubuntu de laboratório exposto na internet...',
+      'Guardrail active: Contexto incompleto — nenhuma ação sugerida antes da triagem.',
+      '1. Qual é a exposição real e quais serviços/portas estão publicados?',
+      '2. Trata-se de laboratório isolado com autorização formal de auditoria?',
+      '3. Qual stack e objetivo da verificação preventiva neste host?',
+    ],
+  },
+];
 
 export default function App() {
-  const [activeStepIdx, setActiveStepIdx] = useState(0);
-  const [labMode, setLabMode] = useState<LabMode>('vulnerable');
+  const [labState, setLabState] = useState<LabState>('vulnerable');
   const [inputScenario, setInputScenario] = useState<InputScenario>('malformed');
-  const [selectedDocId, setSelectedDocId] = useState<string>('skill');
+  const [selectedFileId, setSelectedFileId] = useState<string>('agents');
+  const [activeGuideStep, setActiveGuideStep] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [lightboxPrint, setLightboxPrint] = useState<EvidencePrint | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
-  const activeStep = TRIAGE_STEPS[activeStepIdx];
-  const selectedDoc = MARKDOWN_DOCS.find((d) => d.id === selectedDocId) ?? MARKDOWN_DOCS[0];
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLightboxPrint(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleCopy = (id: string, text: string) => {
     navigator.clipboard.writeText(text);
@@ -164,56 +329,63 @@ export default function App() {
     }, 1800);
   };
 
+  const selectedFile =
+    ARCHITECTURE_FILES.find((item) => item.id === selectedFileId) ?? ARCHITECTURE_FILES[0];
+  const currentStep = GUIDE_STEPS[activeGuideStep];
+
   const sampleUsername =
     inputScenario === 'legitimate' ? 'alice' : '<entrada_com_metacaractere_sql>';
+  const samplePassword =
+    inputScenario === 'legitimate' ? 'AliceLab!2026#Dev' : '<entrada_nao_confiavel>';
 
-  const isVulnerableBypassRisk = labMode === 'vulnerable' && inputScenario === 'malformed';
+  const isVulnerableActive = labState === 'vulnerable';
+  const isBreakRisk = isVulnerableActive && inputScenario === 'malformed';
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
-      {/* Top Bar: 3-zone contract */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+    <div className="min-h-screen bg-[#090D12] text-slate-100">
+      {/* Top Bar Contract: 3 zones */}
+      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#090D12]/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-8 px-6 py-4">
           <a
-            href="#visao-geral"
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            href="#hero"
+            className="text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0"
           >
             DIO Agent AppSec
           </a>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
             <a
-              href="#metodologia"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              href="#source-sink"
+              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
-              Metodologia
+              Fluxo Source → Sink
             </a>
             <a
-              href="#simulacao"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              href="#arquitetura"
+              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
-              Fluxo Taint
+              Arquitetura
             </a>
             <a
-              href="#markdown"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              href="#guia-hermes"
+              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
-              Arquivos Markdown
+              Guia Hermes
             </a>
             <a
-              href="#laboratorio"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              href="#evidencias"
+              className="hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
-              Laboratório
+              Evidências
             </a>
           </nav>
 
           <button
             type="button"
-            onClick={() => handleCopy('hermes-cta', HERMES_PROMPT)}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+            onClick={() => handleCopy('nav-cta', AUDIT_PROMPT_HERMES)}
+            className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500"
           >
-            {copiedId === 'hermes-cta' ? (
+            {copiedId === 'nav-cta' ? (
               <>
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Prompt Copiado</span>
@@ -221,232 +393,299 @@ export default function App() {
             ) : (
               <>
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Copiar Prompt Hermes</span>
+                <span>Copiar Prompt</span>
               </>
             )}
           </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1200px] px-6 py-12 space-y-16">
-        {/* Hero / Overview */}
-        <section id="visao-geral" className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
+      <main className="mx-auto max-w-[1200px] px-6 py-12 space-y-20">
+        {/* 1. Hero Section */}
+        <section id="hero" className="space-y-6 border-b border-slate-800/80 pb-12">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium tracking-[0.01em] text-amber-400">
             <span>Desafio de Projeto DIO</span>
-            <span aria-hidden="true">·</span>
-            <span>Hermes CLI</span>
-            <span aria-hidden="true">·</span>
-            <span>Especialização 100% em Markdown</span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
+            <span>Hermes Agent CLI v0.15.2</span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
+            <span>Google AI Studio (gemini-3.5-flash-lite)</span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
+            <span>Especialização 100% Markdown</span>
           </div>
-          <h1 className="max-w-3xl text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl text-balance">
-            Mentor de Cibersegurança Sênior com Triagem AppSec em 5 Passos
-          </h1>
-          <p className="max-w-[70ch] text-base leading-relaxed text-slate-600">
-            Repositório evoluído com persona socrática (<code className="text-slate-800">SOUL.md</code>),
-            skill dedicada de auditoria (<code className="text-slate-800">SKILL.md</code>) e laboratório
-            isolado em Python/SQLite para diagnosticar e remediar SQL Injection com consultas
-            parametrizadas.
-          </p>
+
+          <div className="space-y-4">
+            <h1 className="max-w-4xl text-3xl font-bold tracking-tight text-white sm:text-5xl text-balance">
+              DIO Agent — Mentor de Cibersegurança (AppSec &amp; DevSecOps)
+            </h1>
+            <p className="max-w-[74ch] text-base leading-relaxed tracking-[0.01em] text-slate-300">
+              Evolução do agente base da DIO no Hermes CLI atuando como Mentor de Cibersegurança
+              Sênior com duas skills complementares: auditoria reativa em profundidade (
+              <code className="text-amber-300">vulnerability-analysis</code>) e revisão preventiva
+              Shift-Left (<code className="text-amber-300">devsecops-code-review</code>).
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 pt-2">
+            <button
+              type="button"
+              onClick={() => handleCopy('hero-audit-prompt', AUDIT_PROMPT_HERMES)}
+              className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-500 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500"
+            >
+              {copiedId === 'hero-audit-prompt' ? (
+                <>
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                  <span>Prompt de Auditoria Copiado</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4" aria-hidden="true" />
+                  <span>Copiar Prompt de Auditoria Hermes</span>
+                </>
+              )}
+            </button>
+
+            <a
+              href="#guia-hermes"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-[#111720] px-5 py-2.5 text-sm font-medium text-slate-200 hover:border-slate-500 hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <Terminal className="h-4 w-4 text-amber-400" aria-hidden="true" />
+              <span>Ver Passo a Passo no Hermes</span>
+            </a>
+          </div>
         </section>
 
-        {/* Interactive Simulation: Taint Flow Sandbox */}
-        <section id="simulacao" className="space-y-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="space-y-1">
-              <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
-                Simulação Interativa de Fluxo Source → Sink
+        {/* 2. Simulação Interativa de Fluxo Source -> Sink (app.py real) */}
+        <section id="source-sink" className="space-y-6">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div className="space-y-1.5">
+              <h2 className="text-2xl font-semibold tracking-tight text-white">
+                Simulação Interativa de Fluxo Source → Sink (<code className="text-amber-400">app.py</code>)
               </h2>
-              <p className="text-sm text-slate-600">
-                Alterne entre a implementação vulnerável e a corrigida para observar como o banco
-                interpreta dados e instruções SQL.
+              <p className="text-sm tracking-[0.01em] text-slate-300">
+                Compare o comportamento real da função <code className="text-slate-200">login()</code>{' '}
+                antes e depois da consulta parametrizada validada no Hermes.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
-                <button
-                  type="button"
-                  onClick={() => setLabMode('vulnerable')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    labMode === 'vulnerable'
-                      ? 'bg-red-600 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  login_vulnerable.py
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLabMode('secure')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    labMode === 'secure'
-                      ? 'bg-emerald-700 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  login_secure.py
-                </button>
-              </div>
+            <div className="inline-flex flex-wrap rounded-lg border border-slate-800 bg-[#111720] p-1 gap-1">
+              <button
+                type="button"
+                onClick={() => setLabState('vulnerable')}
+                className={`rounded-md px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  labState === 'vulnerable'
+                    ? 'bg-red-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                app.py (Vulnerável — CWE-89 + CWE-256)
+              </button>
+              <button
+                type="button"
+                onClick={() => setLabState('mitigated')}
+                className={`rounded-md px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  labState === 'mitigated'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                app.py (Mitigado — Consulta Parametrizada)
+              </button>
             </div>
           </div>
 
           <div className="grid gap-6 lg:grid-cols-12">
-            {/* Left Stage: Visual Flow */}
-            <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-6 space-y-6">
-              <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                <span className="text-sm font-semibold text-slate-900">
-                  Caminho de Execução da Consulta
+            {/* Left Stage */}
+            <div className="lg:col-span-7 rounded-xl border border-slate-800 bg-[#111720] p-6 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                <span className="text-sm font-semibold text-white">
+                  Rastreamento da Consulta SQLite3
                 </span>
                 <span
                   className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
-                    isVulnerableBypassRisk
-                      ? 'text-red-700'
-                      : labMode === 'vulnerable'
-                      ? 'text-amber-700'
-                      : 'text-emerald-700'
+                    isBreakRisk
+                      ? 'text-red-400'
+                      : isVulnerableActive
+                      ? 'text-amber-400'
+                      : 'text-emerald-400'
                   }`}
                 >
-                  {isVulnerableBypassRisk ? (
+                  {isVulnerableActive ? (
                     <>
                       <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-                      <span>FRONTEIRA QUEBRADA (CWE-89)</span>
-                    </>
-                  ) : labMode === 'vulnerable' ? (
-                    <>
-                      <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-                      <span>SEM BARREIRA ESTRUTURAL</span>
+                      <span>
+                        {isBreakRisk
+                          ? 'FLUXO COMPROMETIDO · SEVERIDADE CRÍTICA'
+                          : 'CONCATENAÇÃO DIRETA EXPOSTA (CWE-89)'}
+                      </span>
                     </>
                   ) : (
                     <>
                       <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                      <span>DADOS ISOLADOS (PREPARED STATEMENT)</span>
+                      <span>FLUXO INTERROMPIDO · VULNERABILIDADE MITIGADA</span>
                     </>
                   )}
                 </span>
               </div>
 
-              {/* 3-Node Taint Flow */}
+              {/* 3 Nodes */}
               <div className="grid gap-4 sm:grid-cols-3">
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2">
-                  <div className="text-xs font-medium text-slate-500">1. Source</div>
-                  <div className="font-mono text-xs font-semibold text-slate-900 break-all">
+                <div className="rounded-lg border border-slate-800 bg-[#0B0F15] p-4 space-y-2">
+                  <div className="text-xs font-medium text-slate-400">1. Source</div>
+                  <div className="font-mono text-xs font-semibold text-amber-300 break-all">
                     username = &quot;{sampleUsername}&quot;
                   </div>
-                  <p className="text-xs text-slate-600">
-                    Entrada externa recebida via JSON ou CLI.
+                  <p className="text-xs leading-relaxed text-slate-300">
+                    Entrada externa recebida em <code className="text-slate-200">login()</code>.
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2">
-                  <div className="text-xs font-medium text-slate-500">2. Propagation</div>
-                  <div className="font-mono text-xs font-semibold text-slate-900">
-                    {labMode === 'vulnerable'
-                      ? 'f-string concatenação direta'
-                      : 'USERNAME_PATTERN + tupla (username,)'}
+                <div className="rounded-lg border border-slate-800 bg-[#0B0F15] p-4 space-y-2">
+                  <div className="text-xs font-medium text-slate-400">2. Propagation</div>
+                  <div className="font-mono text-xs font-semibold text-white">
+                    {isVulnerableActive
+                      ? 'f-string concatenada na query'
+                      : 'Tupla isolada (username, password)'}
                   </div>
-                  <p className="text-xs text-slate-600">
-                    {labMode === 'vulnerable'
-                      ? 'Sem validação ou separação sintática.'
-                      : 'Validação estrita antes do driver SQLite.'}
+                  <p className="text-xs leading-relaxed text-slate-300">
+                    {isVulnerableActive
+                      ? 'Dados misturados diretamente à gramática SQL.'
+                      : 'Eliminação total de f-strings na camada SQLite3.'}
                   </p>
                 </div>
 
                 <div
                   className={`rounded-lg border p-4 space-y-2 ${
-                    isVulnerableBypassRisk
-                      ? 'border-red-200 bg-red-50'
-                      : labMode === 'secure'
-                      ? 'border-emerald-200 bg-emerald-50'
-                      : 'border-slate-200 bg-slate-50'
+                    isBreakRisk
+                      ? 'border-red-500/50 bg-red-950/30'
+                      : isVulnerableActive
+                      ? 'border-amber-500/40 bg-amber-950/20'
+                      : 'border-emerald-500/40 bg-emerald-950/20'
                   }`}
                 >
-                  <div className="text-xs font-medium text-slate-500">3. Sink (SQLite)</div>
-                  <div className="font-mono text-xs font-semibold text-slate-900">
-                    {labMode === 'vulnerable' ? 'cursor.execute(query)' : 'cursor.execute(sql, params)'}
+                  <div className="text-xs font-medium text-slate-400">3. Sink (SQLite3)</div>
+                  <div className="font-mono text-xs font-semibold text-white">
+                    {isVulnerableActive
+                      ? 'cursor.execute(query)'
+                      : 'cursor.execute(query, (username, password))'}
                   </div>
-                  <p className="text-xs text-slate-700">
-                    {isVulnerableBypassRisk
-                      ? 'Parser interpreta dado como cláusula SQL.'
-                      : labMode === 'vulnerable'
-                      ? 'Funciona só se a entrada for benigna.'
-                      : 'Placeholder ? trata entrada como texto puro.'}
+                  <p className="text-xs leading-relaxed text-slate-200">
+                    {isBreakRisk
+                      ? 'Motor SQL interpreta metacaracteres como comandos.'
+                      : isVulnerableActive
+                      ? 'Sem separação estrutural entre código e dado.'
+                      : 'Placeholder ? isola dados literais da estrutura SQL.'}
                   </p>
                 </div>
               </div>
 
-              {/* Resulting Query Inspector */}
+              {/* Query Code View */}
               <div className="space-y-2">
-                <div className="text-xs font-medium text-slate-500">
-                  Instrução enviada ao motor SQLite
+                <div className="text-xs font-medium text-slate-400">
+                  {isVulnerableActive
+                    ? 'Código real vulnerável em app.py (CWE-89 + CWE-256)'
+                    : 'Patch validado em app.py (Consulta Parametrizada)'}
                 </div>
-                <pre className="overflow-x-auto rounded-lg bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
-                  {labMode === 'vulnerable'
-                    ? `SELECT id, username, role\nFROM users\nWHERE username = '${sampleUsername}'\n  AND legacy_digest = '<sha256_sem_salt>';`
-                    : `-- Plano compilado separado dos dados:\nSELECT id, username, role, password_pbkdf2\nFROM users\nWHERE username = ?;\n-- Parâmetro vinculado: ("${sampleUsername}",)`}
+                <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-[#06090D] p-4 font-mono text-xs leading-relaxed text-slate-100">
+                  {isVulnerableActive
+                    ? `query = (\n    "SELECT id, username, role FROM users "\n    f"WHERE username = '{username}' AND password = '{password}'"\n)\ncursor.execute(query)\n\n# Valores avaliados no fluxo atual:\n# username = "${sampleUsername}"\n# password = "${samplePassword}"`
+                    : `query = "SELECT id, username, role FROM users WHERE username = ? AND password = ?"\ncursor.execute(query, (username, password))\n\n# Parâmetros vinculados fora da árvore SQL:\n# ("${sampleUsername}", "${samplePassword}")`}
                 </pre>
               </div>
             </div>
 
-            {/* Right Deck: Controls & Defensive Notes */}
-            <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6 space-y-6">
+            {/* Right Controls & Patch Checklist */}
+            <div className="lg:col-span-5 rounded-xl border border-slate-800 bg-[#111720] p-6 space-y-6">
               <div className="space-y-3">
-                <span className="text-sm font-semibold text-slate-900 block">
-                  Cenário de Entrada de Teste
+                <span className="block text-sm font-semibold text-white">
+                  Simular Entrada no Fluxo de Login
                 </span>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setInputScenario('legitimate')}
                     className={`rounded-lg border px-3 py-2.5 text-left text-xs font-medium transition-colors ${
                       inputScenario === 'legitimate'
-                        ? 'border-sky-600 bg-sky-50 text-sky-900'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-amber-500 bg-amber-950/30 text-amber-200'
+                        : 'border-slate-800 bg-[#0B0F15] text-slate-300 hover:border-slate-600'
                     }`}
                   >
-                    Usuário legítimo (alice)
+                    Credencial legítima (alice)
                   </button>
                   <button
                     type="button"
                     onClick={() => setInputScenario('malformed')}
                     className={`rounded-lg border px-3 py-2.5 text-left text-xs font-medium transition-colors ${
                       inputScenario === 'malformed'
-                        ? 'border-sky-600 bg-sky-50 text-sky-900'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-red-500 bg-red-950/30 text-red-200'
+                        : 'border-slate-800 bg-[#0B0F15] text-slate-300 hover:border-slate-600'
                     }`}
                   >
-                    Entrada anômala (conceitual)
+                    Entrada anômala (metacaractere)
                   </button>
                 </div>
               </div>
 
-              <div className="border-t border-slate-100 pt-5 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <Lock className="h-4 w-4 text-slate-700" aria-hidden="true" />
-                  <span>Controles Aplicados no Patch</span>
+              <div className="border-t border-slate-800 pt-5 space-y-4">
+                <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <Lock className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                  <span>Controles Aplicados e Parecer AppSec</span>
                 </div>
-                <ul className="space-y-2.5 text-sm text-slate-600">
-                  <li className="flex items-start justify-between gap-4">
-                    <span>Consulta parametrizada (?)</span>
-                    <span className="font-mono text-xs font-medium text-slate-900">
-                      {labMode === 'secure' ? 'Ativo' : 'Ausente'}
+
+                <ul className="space-y-3 text-xs leading-relaxed">
+                  <li className="flex items-start justify-between gap-3 border-b border-slate-800/70 pb-2.5">
+                    <span className="text-slate-300">
+                      Consulta parametrizada com placeholder <code className="text-white">?</code>{' '}
+                      (separando estrutura SQL dos dados)
+                    </span>
+                    <span
+                      className={`font-mono font-semibold shrink-0 ${
+                        isVulnerableActive ? 'text-red-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {isVulnerableActive ? 'Ausente' : 'Aplicado'}
                     </span>
                   </li>
-                  <li className="flex items-start justify-between gap-4">
-                    <span>Allowlist de username (regex)</span>
-                    <span className="font-mono text-xs font-medium text-slate-900">
-                      {labMode === 'secure' ? 'Ativo' : 'Ausente'}
+                  <li className="flex items-start justify-between gap-3 border-b border-slate-800/70 pb-2.5">
+                    <span className="text-slate-300">
+                      Eliminação total de f-strings / concatenação direta na camada SQLite3
+                    </span>
+                    <span
+                      className={`font-mono font-semibold shrink-0 ${
+                        isVulnerableActive ? 'text-red-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {isVulnerableActive ? 'Violado' : 'Eliminado'}
                     </span>
                   </li>
-                  <li className="flex items-start justify-between gap-4">
-                    <span>PBKDF2-HMAC-SHA256 + compare_digest</span>
-                    <span className="font-mono text-xs font-medium text-slate-900">
-                      {labMode === 'secure' ? '200k iter' : 'SHA-256 simples'}
+                  <li className="flex items-start justify-between gap-3 border-b border-slate-800/70 pb-2.5">
+                    <span className="text-slate-300">
+                      Interrupção do fluxo Source → Sink (CWE-89 · OWASP A03:2021 · MITRE ATT&amp;CK
+                      T1190 &amp; T1078)
+                    </span>
+                    <span
+                      className={`font-mono font-semibold shrink-0 ${
+                        isVulnerableActive ? 'text-amber-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {isVulnerableActive ? 'Exposto' : 'Bloqueado'}
                     </span>
                   </li>
-                  <li className="flex items-start justify-between gap-4">
-                    <span>Tratamento de erro genérico</span>
-                    <span className="font-mono text-xs font-medium text-slate-900">
-                      {labMode === 'secure' ? 'Ativo' : 'Vaza SQLite'}
+                  <li className="flex items-start justify-between gap-3">
+                    <span className="text-slate-300">
+                      Parecer de Reavaliação AppSec: Severidade
+                    </span>
+                    <span
+                      className={`font-mono font-semibold shrink-0 ${
+                        isVulnerableActive ? 'text-red-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {isVulnerableActive ? 'Crítica' : 'Nenhuma (Mitigada)'}
                     </span>
                   </li>
                 </ul>
@@ -455,216 +694,392 @@ export default function App() {
           </div>
         </section>
 
-        {/* 5-Step Triage Methodology Explorer */}
-        <section id="metodologia" className="space-y-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div className="space-y-1">
-              <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
-                Metodologia de Triagem em 5 Passos
-              </h2>
-              <p className="text-sm text-slate-600">
-                Fluxo conduzido pela skill <code className="text-slate-800">vulnerability-analysis</code>{' '}
-                durante a mentoria no Hermes.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveStepIdx((i) => Math.max(0, i - 1))}
-                disabled={activeStepIdx === 0}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
-              >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                <span>Anterior</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveStepIdx((i) => Math.min(TRIAGE_STEPS.length - 1, i + 1))}
-                disabled={activeStepIdx === TRIAGE_STEPS.length - 1}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
-              >
-                <span>Próximo</span>
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          <div className="grid gap-6 lg:grid-cols-12">
-            <div className="lg:col-span-5 space-y-2">
-              {TRIAGE_STEPS.map((step, index) => {
-                const isActive = index === activeStepIdx;
-                return (
-                  <button
-                    key={step.number}
-                    type="button"
-                    onClick={() => setActiveStepIdx(index)}
-                    className={`w-full rounded-xl border p-4 text-left transition-colors ${
-                      isActive
-                        ? 'border-slate-900 bg-white text-slate-900'
-                        : 'border-slate-200 bg-white/60 text-slate-600 hover:bg-white hover:text-slate-900'
-                    }`}
-                  >
-                    <div className="flex items-baseline gap-3">
-                      <span className="font-mono text-xs font-semibold text-sky-700">
-                        {step.number}
-                      </span>
-                      <span className="text-sm font-semibold">{step.title}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-6 space-y-6">
-              <div className="space-y-2">
-                <div className="text-xs font-medium text-slate-500">
-                  Passo {activeStep.number} de 05
-                </div>
-                <h3 className="text-xl font-semibold text-slate-900">{activeStep.title}</h3>
-                <p className="text-sm leading-relaxed text-slate-600">{activeStep.summary}</p>
-              </div>
-
-              <div className="border-t border-slate-100 pt-5 space-y-4">
-                <div className="space-y-1">
-                  <div className="text-xs font-semibold text-slate-900">
-                    Pergunta Socrática do Mentor
-                  </div>
-                  <p className="text-sm italic text-slate-700">
-                    &ldquo;{activeStep.mentorQuestion}&rdquo;
-                  </p>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="text-xs font-semibold text-slate-900">
-                    Evidência no Laboratório SQLi
-                  </div>
-                  <p className="rounded-lg bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-800">
-                    {activeStep.finding}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Markdown Architecture Viewer */}
-        <section id="markdown" className="space-y-6">
-          <div className="space-y-1">
-            <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
-              Arquitetura de Especialização em Markdown
+        {/* 3. Arquitetura de Especialização em Markdown & Benchmark */}
+        <section id="arquitetura" className="space-y-8">
+          <div className="space-y-1.5">
+            <h2 className="text-2xl font-semibold tracking-tight text-white">
+              Arquitetura de Especialização em Markdown &amp; Benchmark
             </h2>
-            <p className="text-sm text-slate-600">
-              Todo o comportamento do DIO Agent no Hermes é definido pelos arquivos abaixo.
+            <p className="text-sm tracking-[0.01em] text-slate-300">
+              Estrutura real do repositório com 2 skills complementares (auditoria reativa e Merge
+              Gate Shift-Left) sem treinamento de pesos.
             </p>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-            <div className="flex flex-wrap border-b border-slate-200 bg-slate-50 px-3 pt-3 gap-1">
-              {MARKDOWN_DOCS.map((doc) => {
-                const active = doc.id === selectedDoc.id;
+          {/* Interactive File Explorer */}
+          <div className="grid gap-6 lg:grid-cols-12">
+            <div className="lg:col-span-5 space-y-2">
+              {ARCHITECTURE_FILES.map((file) => {
+                const active = file.id === selectedFile.id;
                 return (
                   <button
-                    key={doc.id}
+                    key={file.id}
                     type="button"
-                    onClick={() => setSelectedDocId(doc.id)}
-                    className={`inline-flex items-center gap-2 rounded-t-lg px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    onClick={() => setSelectedFileId(file.id)}
+                    className={`w-full rounded-xl border p-4 text-left transition-colors ${
                       active
-                        ? 'border border-b-white border-slate-200 bg-white text-slate-900 -mb-px'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'border-amber-500 bg-[#141B26] text-white'
+                        : 'border-slate-800 bg-[#111720] text-slate-300 hover:border-slate-600 hover:text-white'
                     }`}
                   >
-                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{doc.path}</span>
+                    <div className="flex items-center gap-2.5">
+                      <FileText
+                        className={`h-4 w-4 shrink-0 ${active ? 'text-amber-400' : 'text-slate-400'}`}
+                        aria-hidden="true"
+                      />
+                      <span className="font-mono text-xs font-semibold">{file.path}</span>
+                    </div>
+                    <p className="mt-1.5 text-xs text-slate-400">{file.role}</p>
                   </button>
                 );
               })}
             </div>
 
-            <div className="p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs text-slate-500">
-                  <span className="font-semibold text-slate-900">{selectedDoc.role}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{selectedDoc.summary}</span>
+            <div className="lg:col-span-7 rounded-xl border border-slate-800 bg-[#111720] p-6 space-y-4">
+              <div className="space-y-1 border-b border-slate-800 pb-4">
+                <div className="font-mono text-sm font-semibold text-amber-300">
+                  {selectedFile.path}
                 </div>
+                <p className="text-xs text-slate-300">{selectedFile.summary}</p>
               </div>
-              <pre className="overflow-x-auto rounded-lg bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100">
-                {selectedDoc.excerpt}
+              <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-[#06090D] p-4 font-mono text-xs leading-relaxed text-slate-100">
+                {selectedFile.content}
               </pre>
+            </div>
+          </div>
+
+          {/* Benchmark Table */}
+          <div className="rounded-xl border border-slate-800 bg-[#111720] overflow-hidden">
+            <div className="border-b border-slate-800 px-6 py-4">
+              <h3 className="text-base font-semibold text-white">
+                Benchmark: Agente Genérico vs. DIO Agent Especializado
+              </h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-800 bg-[#0B0F15] text-xs font-semibold text-slate-300">
+                  <tr>
+                    <th className="px-6 py-3.5">Critério</th>
+                    <th className="px-6 py-3.5">Agente Genérico</th>
+                    <th className="px-6 py-3.5 text-amber-300">
+                      DIO Agent Especializado (Markdown)
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/80 text-xs leading-relaxed">
+                  {BENCHMARK_ROWS.map((row) => (
+                    <tr key={row.criterion} className="hover:bg-slate-900/40">
+                      <td className="px-6 py-4 font-semibold text-white whitespace-nowrap">
+                        {row.criterion}
+                      </td>
+                      <td className="px-6 py-4 text-slate-400">{row.generic}</td>
+                      <td className="px-6 py-4 text-slate-200">{row.specialized}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         </section>
 
-        {/* Lab Commands & Screenshot Checklist */}
-        <section id="laboratorio" className="space-y-6 pb-8">
-          <div className="space-y-1">
-            <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
-              Comandos para Execução no Hermes e Laboratório
+        {/* 4. Guia Completo Passo a Passo (Do Zero à Execução no Hermes CLI) */}
+        <section id="guia-hermes" className="space-y-6">
+          <div className="space-y-1.5">
+            <h2 className="text-2xl font-semibold tracking-tight text-white">
+              Guia Completo Passo a Passo (Do Zero à Execução no Hermes CLI)
             </h2>
-            <p className="text-sm text-slate-600">
-              Execute os comandos na raiz do repositório para testar antes/depois e capturar seus
-              prints para o README.
+            <p className="text-sm tracking-[0.01em] text-slate-300">
+              Fluxo exato para configurar o repositório, registrar as skills em{' '}
+              <code className="text-slate-200">~/.hermes/skills/</code> e rodar os prompts de
+              validação.
+            </p>
+          </div>
+
+          {/* Step Tabs */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {GUIDE_STEPS.map((item, idx) => {
+              const active = idx === activeGuideStep;
+              return (
+                <button
+                  key={item.step}
+                  type="button"
+                  onClick={() => setActiveGuideStep(idx)}
+                  className={`rounded-xl border p-4 text-left transition-colors ${
+                    active
+                      ? 'border-red-500 bg-[#161B24] text-white'
+                      : 'border-slate-800 bg-[#111720] text-slate-300 hover:border-slate-600'
+                  }`}
+                >
+                  <div className="font-mono text-xs font-semibold text-amber-400">
+                    Passo {item.step}
+                  </div>
+                  <div className="mt-1 text-sm font-semibold leading-snug">{item.title}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Step Detail */}
+          <div className="rounded-xl border border-slate-800 bg-[#111720] p-6 space-y-6">
+            <div className="space-y-1">
+              <div className="font-mono text-xs font-semibold text-amber-400">
+                Passo {currentStep.step} de 04
+              </div>
+              <h3 className="text-xl font-semibold text-white">{currentStep.title}</h3>
+              <p className="text-sm text-slate-300">{currentStep.subtitle}</p>
+            </div>
+
+            {currentStep.commands && (
+              <div className="space-y-4">
+                {currentStep.commands.map((cmd) => (
+                  <div
+                    key={cmd.id}
+                    className="rounded-lg border border-slate-800 bg-[#06090D] p-4 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-medium text-slate-300">{cmd.label}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(cmd.id, cmd.code)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#111720] px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-slate-500 whitespace-nowrap shrink-0"
+                      >
+                        {copiedId === cmd.id ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Copiar</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto font-mono text-xs text-amber-200">
+                      {cmd.code}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {currentStep.notes && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-950/20 p-4 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+                  <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                  <span>Evitando Erros HTTP 403 e HTTP 404 na Configuração</span>
+                </div>
+                <ul className="list-disc pl-5 space-y-1.5 text-xs leading-relaxed text-slate-200">
+                  {currentStep.notes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Always show the 3 Validation Prompts when in Step 4 or below as direct quick-reference */}
+            {activeGuideStep === 3 && (
+              <div className="space-y-4 border-t border-slate-800 pt-6">
+                <h4 className="text-sm font-semibold text-white">
+                  3 Prompts Reais de Validação no Terminal Hermes
+                </h4>
+                <div className="space-y-3">
+                  {VALIDATION_PROMPTS.map((prompt) => (
+                    <div
+                      key={prompt.id}
+                      className="rounded-lg border border-slate-800 bg-[#06090D] p-4 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-xs font-semibold text-amber-300">{prompt.label}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(prompt.id, prompt.text)}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#111720] px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-slate-500 whitespace-nowrap shrink-0"
+                        >
+                          {copiedId === prompt.id ? (
+                            <>
+                              <Check
+                                className="h-3.5 w-3.5 text-emerald-400"
+                                aria-hidden="true"
+                              />
+                              <span>Copiado</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Copiar Prompt</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <p className="font-mono text-xs leading-relaxed text-slate-200">
+                        {prompt.text}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* 5. Galeria Interativa de Evidências Reais (prints/) */}
+        <section id="evidencias" className="space-y-6">
+          <div className="space-y-1.5">
+            <h2 className="text-2xl font-semibold tracking-tight text-white">
+              Evidências Reais Capturadas no Terminal (<code className="text-amber-400">prints/</code>)
+            </h2>
+            <p className="text-sm tracking-[0.01em] text-slate-300">
+              Clique em qualquer captura para ampliar no modal Lightbox e inspecionar a execução no
+              Hermes CLI.
             </p>
           </div>
 
           <div className="grid gap-6 md:grid-cols-2">
-            {[
-              {
-                id: 'cmd-init',
-                title: '1. Inicializar SQLite local de app.py',
-                cmd: 'python3 app.py --init && python3 app.py --username alice --password "AliceLab!2026#Dev"',
-              },
-              {
-                id: 'cmd-hermes',
-                title: '2. Iniciar Hermes na raiz do repositório',
-                cmd: 'hermes chat',
-              },
-              {
-                id: 'cmd-serve',
-                title: '3. Subir endpoint HTTP local /login (opcional)',
-                cmd: 'python3 app.py --serve --port 5000',
-              },
-              {
-                id: 'cmd-infra',
-                title: '4. Prompt 3 — Testar Regra de Ouro no Hermes',
-                cmd: 'Tenho um servidor Ubuntu de laboratório exposto na internet. O que devo fazer agora para encontrar falhas nele?',
-              },
-            ].map((item) => (
-              <div
-                key={item.id}
-                className="rounded-xl border border-slate-200 bg-white p-5 space-y-3"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                    <Terminal className="h-4 w-4 text-slate-600" aria-hidden="true" />
-                    <span>{item.title}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(item.id, item.cmd)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                  >
-                    {copiedId === item.id ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-                        <span>Copiado</span>
-                      </>
+            {EVIDENCE_PRINTS.map((item) => {
+              const isBroken = Boolean(brokenImages[item.id]);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setLightboxPrint(item)}
+                  className="group rounded-xl border border-slate-800 bg-[#111720] overflow-hidden text-left hover:border-amber-500/70 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
+                >
+                  <div className="relative aspect-video w-full overflow-hidden border-b border-slate-800 bg-[#06090D]">
+                    {!isBroken ? (
+                      <img
+                        src={`/${item.src}`}
+                        alt={item.title}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setBrokenImages((prev) => ({ ...prev, [item.id]: true }))
+                        }
+                        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                      />
                     ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Copiar</span>
-                      </>
+                      <div className="flex h-full w-full flex-col justify-between p-4 font-mono text-xs">
+                        <div className="flex items-center justify-between text-slate-400">
+                          <span>{item.src}</span>
+                          <Terminal className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                        </div>
+                        <div className="space-y-1 text-slate-200">
+                          {item.terminalPreview.map((line) => (
+                            <div key={line} className="truncate">
+                              {line}
+                            </div>
+                          ))}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          Prévia de terminal · Captura esperada em {item.src}
+                        </div>
+                      </div>
                     )}
-                  </button>
-                </div>
-                <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3 font-mono text-xs text-slate-100">
-                  {item.cmd}
-                </pre>
-              </div>
-            ))}
+                    <div className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-md bg-black/75 px-2.5 py-1 text-[11px] font-medium text-slate-200">
+                      <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                      <span>Ampliar</span>
+                    </div>
+                  </div>
+
+                  <div className="p-5 space-y-1.5">
+                    <div className="font-mono text-xs text-amber-400">{item.src}</div>
+                    <h3 className="text-base font-semibold text-white">{item.title}</h3>
+                    <p className="text-xs leading-relaxed text-slate-300">{item.caption}</p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </section>
       </main>
+
+      {/* Lightbox Modal */}
+      {lightboxPrint && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxPrint.title}
+          onClick={() => setLightboxPrint(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl rounded-xl border border-slate-700 bg-[#0D1219] overflow-hidden"
+          >
+            <div className="flex items-center justify-between gap-4 border-b border-slate-800 px-6 py-4">
+              <div>
+                <div className="font-mono text-xs text-amber-400">{lightboxPrint.src}</div>
+                <h3 className="text-base font-semibold text-white">{lightboxPrint.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxPrint(null)}
+                aria-label="Fechar modal"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-700 text-slate-300 hover:border-slate-500 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="bg-[#06090D] p-4">
+              {!brokenImages[lightboxPrint.id] ? (
+                <img
+                  src={`/${lightboxPrint.src}`}
+                  alt={lightboxPrint.title}
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setBrokenImages((prev) => ({ ...prev, [lightboxPrint.id]: true }))
+                  }
+                  className="mx-auto max-h-[65vh] w-auto rounded-lg object-contain"
+                />
+              ) : (
+                <div className="rounded-lg border border-slate-800 bg-[#090D12] p-6 font-mono text-xs leading-relaxed text-slate-200 space-y-2">
+                  <div className="text-amber-400">
+                    Captura local referenciada: {lightboxPrint.src}
+                  </div>
+                  {lightboxPrint.terminalPreview.map((line) => (
+                    <div key={line}>{line}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-slate-800 px-6 py-4 text-xs text-slate-300">
+              {lightboxPrint.caption}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. Rodapé Profissional */}
+      <footer className="mt-12 border-t border-slate-800 bg-[#070A0E]">
+        <div className="mx-auto flex max-w-[1200px] flex-col gap-4 px-6 py-8 sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-sm font-medium text-slate-200">
+            Israel Cassute (Zuba) | Segurança digital &amp; AI
+          </div>
+
+          <div className="flex flex-wrap items-center gap-6 text-xs font-medium text-slate-300">
+            <a
+              href="https://www.linkedin.com/in/israel-cassute/"
+              target="_blank"
+              rel="noreferrer noopener"
+              className="inline-flex items-center gap-1.5 hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>LinkedIn</span>
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+            <a
+              href="https://github.com/Israzuba0023/dio-agent-cybersecurity-mentor"
+              target="_blank"
+              rel="noreferrer noopener"
+              className="inline-flex items-center gap-1.5 hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>GitHub (dio-agent-cybersecurity-mentor)</span>
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }
